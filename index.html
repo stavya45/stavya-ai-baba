@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Stavya's AI BABA</title>
+  <style>
+    :root{
+      --bg1: #0f1724;
+      --bg2: #022f40;
+      --cyan1: #06b6d4;
+      --panel: rgba(255,255,255,0.04);
+    }
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Arial,sans-serif;background:linear-gradient(135deg,var(--bg1),var(--bg2));color:#e6f7f8}
+    .app{max-width:900px;margin:24px auto;padding:18px;border-radius:12px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));box-shadow:0 6px 30px rgba(2,30,45,0.6)}
+    header{display:flex;align-items:center;gap:12px}
+    .logo{width:56px;height:56px;border-radius:12px;background:linear-gradient(135deg,var(--cyan1),#60f0ff);display:flex;align-items:center;justify-content:center;font-weight:700;color:#012;box-shadow:0 6px 20px rgba(6,182,212,0.15)}
+    h1{margin:0;font-size:20px}
+    p.sub{margin:0;color:#bfecee;font-size:13px}
+    #chat {height:60vh;overflow:auto;margin-top:16px;padding:12px;border-radius:10px;background:var(--panel);border:1px solid rgba(255,255,255,0.03)}
+    .msg{margin:8px 0;padding:10px;border-radius:10px;max-width:85%}
+    .user{background:linear-gradient(90deg, rgba(3,105,120,0.12), rgba(6,182,212,0.06));align-self:flex-end;color:#cff9fb;margin-left:auto}
+    .ai{background:linear-gradient(90deg, rgba(0,0,0,0.08), rgba(255,255,255,0.02));color:#e6f7f8}
+    footer{display:flex;gap:8px;margin-top:12px;align-items:center}
+    textarea{flex:1;min-height:56px;border-radius:10px;padding:10px;border:none;background:rgba(255,255,255,0.02);color:inherit;resize:none}
+    button{background:var(--cyan1);border:none;padding:10px 14px;border-radius:10px;color:#012;cursor:pointer;font-weight:600}
+    .small{font-size:12px;color:#9fe6ea;margin-left:8px}
+    .controls{display:flex;gap:8px;align-items:center}
+    .save-note{font-size:12px;color:#a7f0f5}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="logo">BABA</div>
+      <div>
+        <h1>Stavya's AI BABA</h1>
+        <p class="sub">Cyan-themed chatbot — Gemini via OpenRouter. Chat history saved locally. Voice input & output enabled.</p>
+      </div>
+    </header>
+
+    <div id="chat" role="log" aria-live="polite"></div>
+
+    <footer>
+      <div style="flex:1;display:flex;flex-direction:column">
+        <textarea id="input" placeholder="Type your message..."></textarea>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+          <div class="controls">
+            <button id="send">Send</button>
+            <button id="voice">🎤 Speak</button>
+            <button id="clear">🧹 Clear Local</button>
+            <span class="small">Theme: Cyan • Local history saved</span>
+          </div>
+          <div class="save-note">Your API key is never included in this repo. Set it on your server (.env on Render).</div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+<script>
+const chatEl = document.getElementById('chat');
+const inputEl = document.getElementById('input');
+const sendBtn = document.getElementById('send');
+const voiceBtn = document.getElementById('voice');
+const clearBtn = document.getElementById('clear');
+
+let history = JSON.parse(localStorage.getItem('stavya_chat_history') || '[]');
+
+function renderHistory(){
+  chatEl.innerHTML = '';
+  history.forEach(item=>{
+    const d = document.createElement('div');
+    d.className = 'msg ' + (item.role==='user' ? 'user' : 'ai');
+    d.innerHTML = `<strong>${item.role==='user' ? 'You' : 'AI'}:</strong> <div>${item.content.replace(/</g,'&lt;')}</div>`;
+    chatEl.appendChild(d);
+  });
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+renderHistory();
+
+async function sendMessage(){
+  const text = inputEl.value.trim();
+  if(!text) return;
+  appendToHistory('user', text);
+  inputEl.value = '';
+  renderHistory();
+  speakLocal('Thinking...');
+  try{
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({message: text})
+    });
+    const j = await res.json();
+    const reply = j.reply || j.error || 'No reply';
+    appendToHistory('ai', reply);
+    renderHistory();
+    speakLocal(reply);
+  }catch(e){
+    appendToHistory('ai', 'Error: ' + e.message);
+    renderHistory();
+  }
+}
+
+function appendToHistory(role, content){
+  history.push({role, content, ts: new Date().toISOString()});
+  localStorage.setItem('stavya_chat_history', JSON.stringify(history));
+}
+
+sendBtn.addEventListener('click', sendMessage);
+inputEl.addEventListener('keydown', (e)=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); sendMessage(); }});
+
+clearBtn.addEventListener('click', ()=>{ if(confirm('Clear local chat history?')){ history=[]; localStorage.removeItem('stavya_chat_history'); renderHistory(); }});
+
+
+// Voice input & output
+let recognition;
+if('webkitSpeechRecognition' in window || 'SpeechRecognition' in window){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  recognition = new SR();
+  recognition.lang = 'en-IN';
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+  recognition.onresult = (e)=>{
+    const t = e.results[0][0].transcript;
+    inputEl.value = t;
+    sendMessage();
+  };
+  recognition.onerror = (e)=>{ console.log('Speech error', e); };
+}else{
+  voiceBtn.style.display = 'none';
+}
+
+voiceBtn.addEventListener('click', ()=>{
+  if(!recognition) return;
+  recognition.start();
+});
+
+// Text-to-speech
+function speakLocal(text){
+  if(!('speechSynthesis' in window)) return;
+  try{
+    const ut = new SpeechSynthesisUtterance(text);
+    ut.lang = 'en-IN';
+    speechSynthesis.cancel();
+    speechSynthesis.speak(ut);
+  }catch(e){ console.log('TTS error', e); }
+}
+</script>
+</body>
+</html>
